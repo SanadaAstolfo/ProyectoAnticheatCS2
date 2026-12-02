@@ -121,14 +121,16 @@ If you use this code or prototype in your research, please cite:
 > A. Matus, P. Schwarzenberg, P. Quinsacara and B. Peralta, "A Deep Learning Approach to Cheat Detection in Counter-Strike 2," *2026 LII Latin American Computer Conference (CLEI)*, Mexico D.F., Mexico, 2026, pp. 1–8, doi: `10.1109/CLEI71791.2026.11808830`.
 
 ```bibtex
-@inproceedings{matus2026cs2anticheat,
-  author    = {Matus, Alejandro and Schwarzenberg, Pablo and Quinsacara, Paulo and Peralta, Billy},
-  booktitle = {2026 LII Latin American Computer Conference (CLEI)},
-  title     = {A Deep Learning Approach to Cheat Detection in Counter-Strike 2},
-  year      = {2026},
-  pages     = {1--8},
-  doi       = {10.1109/CLEI71791.2026.11808830}
-}
+@INPROCEEDINGS{11808830,
+  author={Matus, Alejandro and Schwarzenberg, Pablo and Quinsacara, Paulo and Peralta, Billy},
+  booktitle={2026 LII Latin American Computer Conference (CLEI)}, 
+  title={A Deep Learning Approach to Cheat Detection in Counter-Strike 2}, 
+  year={2026},
+  volume={},
+  number={},
+  pages={1-8},
+  keywords={Modeling;Signal detection;Convolutional neural networks;Printing;Windows;Mice;Training;Games;Measurement;Architecture;Aimbot;Anti-Cheat;Anomaly Detection;CNN;Counter-Strike 2;Deep Learning;Game Safety;GRU;Machine Learning;Spinbot;Triggerbot;Wallhack},
+  doi={10.1109/CLEI71791.2026.11808830}}
 ```
 
 ## Notes
