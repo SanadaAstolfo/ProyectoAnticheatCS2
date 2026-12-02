@@ -23,7 +23,7 @@ COLOR_RED_HIGHLIGHT = "#4a1a1a"
 COLOR_ACCENT_RED = "#ff5555"
 COLOR_ACCENT_GREEN = "#2ecc71"
 COLOR_TEXT_GRAY = "#888888"
-COLOR_BTN_CSWATCH = "#a30404"
+COLOR_BTN_CSWATCH = "#108900"
 COLOR_PENDING = "#444444"
 
 W_RANK = 40
@@ -226,17 +226,35 @@ class CS2UltimateAuditor(ctk.CTk):
             fields = ["player_name", "player_steamid", "team_num", "kills_total", "deaths_total", "assists_total", "headshot_kills_total", "rank"]
             
             print("Extrayendo stats jugadores...")
-            df_stats = parser.parse_ticks(fields)
+            df_stats = pd.DataFrame()
+            try:
+                df_stats = parser.parse_ticks(fields)
+            except Exception as e:
+                print(f"Advertencia: No se pudieron extraer stats por ticks ({e}). Activando fallback de eventos...")
 
             if df_stats is None or df_stats.empty:
-                raw_events = parser.parse_events(["player_death"], other=["total_rounds_played"])
-                if isinstance(raw_events, list): raw_events = pd.DataFrame(raw_events)
-                if raw_events.empty: raise ValueError("Demo vacía o ilegible.")
-                 
-            if not df_stats.empty:
-                df_final_stats = df_stats.sort_values("tick").groupby("player_steamid").tail(1)
+                print("Usando fallback de eventos para construir scoreboard...")
+                df_kills = parser.parse_events("player_death", player=["name", "steamid", "team_num"])
+                if isinstance(df_kills, list): df_kills = pd.DataFrame(df_kills)
+                
+                fallback_stats = []
+                if not df_kills.empty:
+                    for sid, group in df_kills.groupby('attacker_steamid'):
+                        if sid == 0 or pd.isna(sid): continue
+                        hs_count = group['headshot'].sum() if 'headshot' in group.columns else 0
+                        fallback_stats.append({
+                            'player_steamid': sid,
+                            'player_name': group['attacker_name'].iloc[0],
+                            'team_num': group['attacker_team_num'].iloc[0],
+                            'kills_total': len(group),
+                            'deaths_total': 0,
+                            'assists_total': 0,
+                            'headshot_kills_total': hs_count,
+                            'rank': 0
+                        })
+                df_final_stats = pd.DataFrame(fallback_stats)
             else:
-                df_final_stats = pd.DataFrame()
+                df_final_stats = df_stats.sort_values("tick").groupby("player_steamid").tail(1)
 
             team_a = []
             team_b = []
@@ -305,19 +323,14 @@ class CS2UltimateAuditor(ctk.CTk):
             print("Extrayendo eventos de muerte desde ticks...")
             try:
                 kill_fields = [
-                    "tick",
-                    "player_steamid",
-                    "player_name",
-                    "kills_total",
-                    "team_num",
-                    "X", "Y", "Z", "pitch", "yaw", 
-                    "usercmd_mouse_dx", "usercmd_mouse_dy",
-                    "is_walking", "is_scoped", "is_airborne",
-                    "active_weapon", "health", "armor_value",
-
-                    "aim_punch_angle", "FIRE",
-                    "spotted", "approximate_spotted_by"
+                    "tick", "player_steamid", "player_name", "kills_total", "team_num",
+                    "aim_punch_angle", "FIRE", "is_walking", "is_scoped"
                 ]
+                
+                if hasattr(self, 'numeric_cols') and self.numeric_cols:
+                    for col in self.numeric_cols:
+                        if col not in kill_fields and col not in ['variance_pre_kill', 'suma_abs_pre_kill', 'aim_punch_x', 'aim_punch_y']:
+                            kill_fields.append(col)
                 
                 print("Extrayendo todos los ticks del juego...")
                 df_all_data = parser.parse_ticks(kill_fields)
@@ -446,9 +459,6 @@ class CS2UltimateAuditor(ctk.CTk):
                 attacker_id = kill_event['player_steamid']
                 death_tick = kill_event['tick']
 
-                if idx < 3 or kills_processed < 3:
-                    print(f"Kill #{kills_processed}: attacker={attacker_id}, tick={death_tick}")
-                
                 if attacker_id == '0' or attacker_id == 'None':
                     kills_skipped += 1
                     continue
@@ -462,9 +472,6 @@ class CS2UltimateAuditor(ctk.CTk):
                     (df_telemetry['player_steamid'] == attacker_id)
                 ].sort_values('tick')
                 
-                if kills_processed < 3:
-                    print(f"Ventana: {len(window)} ticks encontrados")
-
                 window_aligned = pd.DataFrame()
                 
                 for col in model_expected_cols:
@@ -474,27 +481,23 @@ class CS2UltimateAuditor(ctk.CTk):
                     else:
                         window_aligned[col] = 0.0
                 
-                if kills_processed < 1:
-                    non_numeric = window_aligned.select_dtypes(include=['object']).columns.tolist()
-                    if non_numeric:
-                        print(f"Columnas NO numéricas detectadas: {non_numeric}")
-                        for col in non_numeric:
-                            print(f"{col}: muestra = {window_aligned[col].head(3).tolist()}")
-                            window_aligned[col] = pd.to_numeric(window_aligned[col], errors='coerce').fillna(0.0)
-                
                 window_aligned = window_aligned.astype('float32')
+
+                if self.scaler is not None and hasattr(self, 'numeric_cols'):
+                    try:
+                        window_aligned = window_aligned[self.numeric_cols]
+                        window_scaled = self.scaler.transform(window_aligned)
+                        window_features = pd.DataFrame(window_scaled, columns=self.numeric_cols)
+                    except Exception as e:
+                        print(f"Error escalando features: {e}")
+                        window_features = window_aligned
+                else:
+                    window_features = window_aligned
                 
-                if len(window_aligned.columns) == 0:
-                    if kills_processed < 3:
-                        print(f"Sin features después de alineación")
+                if len(window_features.columns) == 0:
                     kills_skipped += 1
                     continue
                 
-                window_features = window_aligned
-                
-                if kills_processed < 3:
-                    print(f"Features: {len(window_features.columns)} columnas × {len(window_features)} ticks") 
-
                 window_len = len(window_features)
                 num_features = len(window_features.columns)
                 
@@ -544,10 +547,6 @@ class CS2UltimateAuditor(ctk.CTk):
                         print(f"{player['name']}: {len(player_windows[sid])} kills analizados")
                         print(f"Promedio: {int(player['prob']*100)}% | Max: {int(player['prob_max']*100)}% | Min: {int(player['prob_min']*100)}% | Std: {player['prob_std']:.2f}")
                         
-                        sorted_probs = sorted(player['individual_probs'], reverse=True)
-                        top_3 = sorted_probs[:min(3, len(sorted_probs))]
-                        if len(top_3) > 0:
-                            print(f"Top 3 kills sospechosos: {', '.join([f'{int(p*100)}%' for p in top_3])}")
                     else:
                         player['prob'] = 0.0
                         player['individual_probs'] = []
@@ -561,7 +560,6 @@ class CS2UltimateAuditor(ctk.CTk):
                     for player in team:
                         prob_avg = player.get('prob', 0)
                         prob_max = player.get('prob_max', 0)
-                        # Criterio mixto: promedio > 0.38 OR max > 0.50
                         if (prob_avg > 0.38 or prob_max > 0.50) and player['steamid'] in all_feature_stats:
                             suspicious_sids.append(player['steamid'])
                         elif prob_avg > 0 and player['steamid'] in all_feature_stats:
@@ -586,7 +584,6 @@ class CS2UltimateAuditor(ctk.CTk):
                         print(f"{fname}: Sospechosos={sus_features[idx]:.3f} vs Legítimos={legit_features[idx]:.3f} (diff={diffs[idx]:.3f})")
                 else:
                     print(f"No hay suficientes jugadores en ambos grupos para comparar")
-                    print(f"Sospechosos: {len(suspicious_sids)}, Legítimos: {len(legit_sids)}")
             else:
                 print(f"Insuficientes datos para análisis comparativo")
 
@@ -677,6 +674,7 @@ class CS2UltimateAuditor(ctk.CTk):
         hs_pct = int((data['hs'] / data['k']) * 100) if data['k'] > 0 else 0
 
         self.add_cell(row, str(data['rank']), W_RANK, "center", "gray", font_size=9)
+        self.add_cell(row, str(data['name']), W_NAME, "w", name_color, bold=True)   
         self.add_cell(row, str(data['k']), W_STAT, "center")
         self.add_cell(row, str(data['d']), W_STAT, "center")
         self.add_cell(row, str(data['a']), W_STAT, "center")
@@ -694,7 +692,7 @@ class CS2UltimateAuditor(ctk.CTk):
         self.mini_btn(cell_btns, "C", "#3498db", f"https://csstats.gg/player/{sid}")
         self.mini_btn(cell_btns, "L", "#f312e8", f"https://leetify.com/public/profile/{sid}")
         self.mini_btn(cell_btns, "S", "#030a8d", f"https://steamcommunity.com/profiles/{sid}")
-        self.mini_btn(cell_btns, "W", COLOR_BTN_CSWATCH, f"https://wsteamcommunity.com/profiles/{sid}", True)
+        self.mini_btn(cell_btns, "R", COLOR_BTN_CSWATCH, f"https://wsteamcommunity.com/profiles/{sid}", True)
 
     def add_col(self, parent, text, width, anchor):
         f = ctk.CTkFrame(parent, fg_color="transparent", width=width, height=25)
